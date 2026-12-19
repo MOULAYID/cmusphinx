@@ -386,8 +386,8 @@ read_tree_int(FILE *fp, const char *name, uint32 *out, int32 optional)
 	int n;
 
 	n = fscanf(fp, "%255s %u", line, out);
-	if ((optional == 0 && n != 2) || strcmp(line, name)) {
-		E_ERROR("%s not found: %d %s %u\n", name, n, line, out);
+	if (n < 1 || (optional == 0 && n != 2) || strcmp(line, name)) {
+		E_ERROR("%s not found or invalid (%d fields read)\n", name, n);
 		return -1;
 	}
 	return n;
@@ -400,8 +400,8 @@ read_tree_float(FILE *fp, const char *name, float32 *out, int32 optional)
 	int n;
 
 	n = fscanf(fp, "%255s %f", line, out);
-	if ((optional == 0 && n != 2) || strcmp(line, name)) {
-		E_ERROR("%s not found: %d %s %f\n", name, n, line, out);
+	if (n < 1 || (optional == 0 && n != 2) || strcmp(line, name)) {
+		E_ERROR("%s not found or invalid (%d fields read)\n", name, n);
 		return -1;
 	}
 	return n;
@@ -428,20 +428,20 @@ read_kd_nodes(FILE *fp, kd_tree_node_t *node, uint32 level)
 	node->bbi = ckd_calloc(node->n_density, sizeof(*node->bbi));
 	if (i > 1) {
 		if (n >= node->n_density) {
-			E_ERROR("BBI Gaussian %d out of range! %d\n", n);
+			E_ERROR("BBI Gaussian %u out of range for %u densities\n", n, node->n_density);
 			return -1;
 		}
 		node->bbi[n] = 1;
-		while ((i = fscanf(fp, "%d", &n))) {
-			if (feof(fp))
-				break;
+		while (fscanf(fp, "%u", &n) == 1) {
 			if (n >= node->n_density) {
-				E_ERROR("BBI Gaussian %d out of range! %d\n", n, i);
+				E_ERROR("BBI Gaussian %u out of range for %u densities\n", n, node->n_density);
 				return -1;
 			}
 			node->bbi[n] = 1;
 		}
 	}
+	if (ferror(fp))
+		return -1;
 
 	if (level == 1)
 		return 0;
@@ -471,18 +471,22 @@ read_kd_trees(const char *infile, kd_tree_node_t ***out_trees, uint32 *out_n_tre
 		E_ERROR_SYSTEM("Failed to open %s", infile);
 		return -1;
 	}
-	n = fscanf(fp, "%256s", line);
+	n = fscanf(fp, "%255s", line);
 	if (n != 1 || strcmp(line, "KD-TREES")) {
-		E_ERROR("Doesn't appear to be a kd-tree file: %s\n");
+		E_ERROR("Doesn't appear to be a kd-tree file: %s\n", infile);
+		fclose(fp);
 		return -1;
 	}
-	n = fscanf(fp, "%256s %d", line, &version);
+	n = fscanf(fp, "%255s %d", line, &version);
 	if (n != 2 || strcmp(line, "version") || version > KDTREE_VERSION) {
-		E_ERROR("Unsupported kd-tree file format %s %d\n", line, version);
+		E_ERROR("Unsupported or invalid kd-tree version in %s\n", infile);
+		fclose(fp);
 		return -1;
 	}
-	if (read_tree_int(fp, "n_trees", out_n_trees, FALSE) < 0)
+	if (read_tree_int(fp, "n_trees", out_n_trees, FALSE) < 0) {
+		fclose(fp);
 		return -1;
+	}
 
 	*out_trees = ckd_calloc(*out_n_trees, sizeof(kd_tree_node_t **));
 	for (i = 0; i < *out_n_trees; ++i) {
